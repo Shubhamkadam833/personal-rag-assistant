@@ -23,6 +23,9 @@ question
    │               (skipped once the chat holds a Personal answer: no Claude call before approval)
    │
    ▼
+fiscal years written the way tables write them ........... retriever.normalize_fiscal_years
+   │    ("fiscal year 2024" -> "FY2024"; for searching only, Claude gets your wording)
+   ▼
 privacy filter: only Public + Personal documents ......... retriever.py
    │            (Restricted are removed BEFORE ranking)
    ▼
