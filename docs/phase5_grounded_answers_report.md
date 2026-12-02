@@ -127,7 +127,7 @@ With 20 questions, one question moves a rate by 5 points. Each configuration ran
 Total API spend: **$1.09**. Breakdown: baseline $0.21, three grounded runs $0.28 + $0.28 + $0.27, two small smoke runs $0.06. Per full run: about $0.16 for Sonnet answers and $0.11 for the Opus judge.
 
 ## Next steps (not in this PR)
-1. **Reranking and table pages:** reranking currently drops the evidence for 5 of 15 answerable questions here. Options: turn reranking off by default, rerank only the BM25/semantic disagreements, or give the reranker the section heading or a table-aware chunk view. Measure with both benchmarks.
+1. **Reranking and table pages:** reranking currently drops the evidence for 5 of 15 answerable questions here. **Done:** the cause was "fiscal year 2024" vs "FY2024" wording; with the fix, answer correctness is 100%. See `docs/fiscal_year_wording_report.md`.
 2. **Optional:** automatically retry on another model when Claude declines (server-side refusal fallback). That's a model swap, so it's your call.
 
 ## Reproduce

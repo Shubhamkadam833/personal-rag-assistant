@@ -134,6 +134,36 @@ def test_no_mode_returns_restricted_chunks(mode):
     assert {r["doc_id"] for r in retriever.retrieve("Northwind revenue", top_k=5, mode=mode)} == {"open"}
 
 
+@pytest.mark.parametrize("asked, searched", [
+    ("Revenue in fiscal year 2024?", "Revenue in FY2024?"),
+    ("Revenue in Fiscal Year 2024?", "Revenue in FY2024?"),
+    ("Revenue in fiscal 2023", "Revenue in FY2023"),
+    ("Revenue in FY2024?", "Revenue in FY2024?"),
+    ("Revenue in FY 2024", "Revenue in FY2024"),
+    ("Revenue in FY24", "Revenue in FY2024"),
+    ("From fiscal year 2023 to fiscal year 2024", "From FY2023 to FY2024"),
+])
+def test_fiscal_years_are_searched_the_way_tables_write_them(asked, searched):
+    assert retriever.normalize_fiscal_years(asked) == searched
+
+
+@pytest.mark.parametrize("q", ["Who is the CEO?", "Revenue in 2024", "The fiscal policy", "FYI about FY"])
+def test_questions_without_a_fiscal_year_are_untouched(q):
+    assert retriever.normalize_fiscal_years(q) == q
+
+
+def test_the_rewrite_is_used_for_search_and_reranking(monkeypatch):
+    _add("a", ["Total revenue: FY2024 412.6", "Revenue in fiscal year 2024 was discussed."])
+    searched, reranked = [], []
+    real_search, real_rerank = retriever.search, retriever.reranker.rerank
+    monkeypatch.setattr(retriever, "search", lambda q, *a: searched.append(q) or real_search(q, *a))
+    monkeypatch.setattr(retriever.reranker, "rerank", lambda q, *a: reranked.append(q) or real_rerank(q, *a))
+    monkeypatch.setattr(retriever.reranker, "_model", None)  # fallback path is enough to see the question
+    monkeypatch.setattr(retriever.reranker, "_load_error", "offline")
+    retriever.retrieve("Revenue in fiscal year 2024?", top_k=1, mode="bm25", rerank=True)
+    assert searched == reranked == ["Revenue in FY2024?"]
+
+
 def test_unknown_mode_is_rejected():
     _add("a", ["text"])
     with pytest.raises(ValueError):

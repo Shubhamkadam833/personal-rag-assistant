@@ -34,6 +34,7 @@ PRIVACY ENFORCEMENT (not just requested in the system prompt — enforced here):
   pure search function.
 """
 
+import re
 import time
 
 from rag import bm25, document_registry, reranker, settings, vector_store
@@ -91,7 +92,7 @@ def retrieve_with_info(
     if not allowed_ids:
         return [], info
 
-    search_question = condense_question(question, history)
+    search_question = normalize_fiscal_years(condense_question(question, history))
     start = time.perf_counter()
     results = search(search_question, max(top_k, candidates) if rerank else top_k, mode, allowed_ids)
     info.update(candidates=len(results), retrieval_ms=round((time.perf_counter() - start) * 1000, 1))
@@ -106,6 +107,27 @@ def retrieve_with_info(
     for chunk in results:
         chunk["privacy"] = privacy[chunk["doc_id"]]
     return results, info
+
+
+_FISCAL_YEAR = re.compile(r"\b(?:fiscal(?:\s+year)?\s+(\d{4})|FY\s?'?(\d{4}|\d{2}))\b", re.IGNORECASE)
+
+
+def normalize_fiscal_years(question: str) -> str:
+    """
+    Write every fiscal year the way report tables do, for searching only:
+    "fiscal year 2024", "fiscal 2024", "FY 2024", "FY24" -> "FY2024".
+
+    WHY: tables say "FY2024", people type "fiscal year 2024", and the reranker
+    doesn't know they're the same; it ranked prose repeating "fiscal year
+    2024" above the table holding the figure. Claude still receives the
+    question exactly as typed. Alternatives and measurements:
+    docs/fiscal_year_wording_report.md.
+    """
+    def as_fy(m: re.Match) -> str:
+        year = m.group(1) or m.group(2)
+        return f"FY{year}" if len(year) == 4 else f"FY20{year}"
+
+    return _FISCAL_YEAR.sub(as_fy, question)
 
 
 def search(question: str, top_k: int, mode: str, allowed_ids: set[str]) -> list[dict]:

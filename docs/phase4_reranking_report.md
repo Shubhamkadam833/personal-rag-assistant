@@ -77,6 +77,10 @@ With reranking on, the search step runs the same code as the "off" row, so its t
 ## Limits (read before trusting these numbers)
 
 - **Small benchmark:** 45 scored questions over 61 chunks. One question moving one place changes nDCG by about 0.01.
-- **I wrote the trap documents myself.** They test the traps I chose, in clean synthetic text. Real annual reports are longer and messier: tables, footnotes, scanned pages. No real public report was used.
+- **The trap documents are synthetic and hand-written for this benchmark.** They test the chosen traps, in clean text. Real annual reports are longer and messier: tables, footnotes, scanned pages. No real public report was used.
 - **Answer correctness, citation support and real Claude token counts were not measured.** That needs live Claude calls (estimated $1–1.50 for about 100 calls) and hasn't been approved. Every number above is retrieval quality only.
 - Latency was measured on one Windows laptop CPU. A slower machine may exceed the 5-second timeout; the app then uses search order and says so.
+
+## Follow-up: what this benchmark missed
+
+These questions mostly wrote years as "FY2024", the same way the tables do. Phase 5's answer benchmark asked "fiscal year 2024", and there reranking dropped the evidence for 6 of 15 questions: the reranker doesn't know the two spellings mean the same thing. Search now rewrites fiscal years to the "FY2024" form before ranking. On this benchmark Recall@5 stays 0.978, while nDCG@5 falls from 0.965 to 0.918 (5 questions' evidence moves from 1st to 2nd). See `docs/fiscal_year_wording_report.md`.
