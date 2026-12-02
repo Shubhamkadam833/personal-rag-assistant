@@ -1,4 +1,5 @@
 # Development-only tools — not needed to run the app, only to check it.
 # Install with: pip install -r requirements-dev.txt
-pip-audit
-bandit
+pytest==9.2.0
+pip-audit==2.10.1
+bandit==1.9.4
