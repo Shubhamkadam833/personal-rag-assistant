@@ -21,6 +21,7 @@ import argparse
 import hashlib
 import json
 import statistics
+import sys
 # Only used for a fixed `git rev-parse` call with no user input.
 import subprocess  # nosec B404
 import tempfile
@@ -40,6 +41,8 @@ from security.prompt_guard import sanitize_chunk_text
 
 ROOT = Path(__file__).parent
 DATASET = ROOT / "benchmark_dataset.json"
+# The answer benchmark's questions can be scored on retrieval alone, for free.
+DATASETS = {"retrieval": DATASET, "answer": ROOT / "answer_benchmark.json"}
 RESULTS_DIR = ROOT / "results"
 
 SWEEP_SIZES = [(150, 30), (300, 50), (500, 75)]
@@ -84,8 +87,8 @@ def _git_commit() -> str:
 
 
 def run(strategy: str = "fixed", size: int = 150, overlap: int = 30, corpus_version: int = 2,
-        mode: str = "semantic", rerank: bool = False) -> dict:
-    dataset = json.loads(DATASET.read_text(encoding="utf-8"))
+        mode: str = "semantic", rerank: bool = False, questions: str = "retrieval") -> dict:
+    dataset = json.loads(DATASETS[questions].read_text(encoding="utf-8"))
     answerable = [q for q in dataset["questions"] if q["evidence"] and q.get("min_corpus", 1) <= corpus_version]
     saved = (settings.CHUNK_STRATEGY, settings.CHUNK_SIZE, settings.CHUNK_OVERLAP)
     # The run's chunk settings, so the index manifest describes what was built.
@@ -268,7 +271,11 @@ def main() -> None:
     parser.add_argument("--strategy", choices=STRATEGIES, default=settings.CHUNK_STRATEGY)
     parser.add_argument("--size", type=int, default=settings.CHUNK_SIZE)
     parser.add_argument("--overlap", type=int, default=settings.CHUNK_OVERLAP)
-    parser.add_argument("--corpus", type=int, choices=(1, 2, 3), default=2)
+    parser.add_argument("--corpus", type=int, choices=(1, 2, 3, 4), default=2)
+    parser.add_argument("--questions", choices=tuple(DATASETS), default="retrieval",
+                        help="which benchmark's questions to score (retrieval only; no API calls)")
+    parser.add_argument("--min-recall", type=float,
+                        help="exit with an error if Recall@5 is below this (the CI quality gate)")
     parser.add_argument("--sweep", action="store_true", help="run every strategy and size; writes phase2_sweep.json")
     parser.add_argument("--modes", action="store_true", help="run every search mode; writes phase3_search_modes.json")
     parser.add_argument("--mode", choices=settings.SEARCH_MODES, default=settings.SEARCH_MODE)
@@ -293,7 +300,7 @@ def main() -> None:
         print(f"Saved {out}")
         return
 
-    report = run(args.strategy, args.size, args.overlap, args.corpus, args.mode, args.rerank)
+    report = run(args.strategy, args.size, args.overlap, args.corpus, args.mode, args.rerank, args.questions)
     name = args.name or report["timestamp"].replace(":", "-")
     out = RESULTS_DIR / f"{name}.json"
     out.write_text(json.dumps(report, indent=2), encoding="utf-8")
@@ -304,6 +311,8 @@ def main() -> None:
           f"chunks {report['counts']['chunks_indexed']}")
     print(f"Failed questions: {[q['id'] for q in report['failed_questions']]}")
     print(f"Saved {out}")
+    if args.min_recall is not None and m["recall_at_5"] < args.min_recall:
+        sys.exit(f"Quality gate failed: Recall@5 {m['recall_at_5']} is below {args.min_recall}")
 
 
 if __name__ == "__main__":

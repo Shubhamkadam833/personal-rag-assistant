@@ -1,0 +1,81 @@
+# Checks every pull request to main (and every push to main) on a fresh Linux machine.
+# No API key and no Claude calls: the paid answer benchmark stays a manual command.
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests-and-security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      - name: Install dependencies
+        # CPU-only torch first: the default Linux build pulls in ~2 GB of GPU libraries.
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Tests
+        # Offline: the suite uses stand-in models and must never download one.
+        env:
+          HF_HUB_OFFLINE: "1"
+        run: python -m pytest -q
+
+      - name: Code security scan (fails on Medium or High)
+        run: bandit -q -r rag security evaluation app.py --severity-level medium
+
+      - name: Dependency vulnerability scan (report only)
+        # Not blocking until the dependency-upgrade PR clears the known advisories.
+        continue-on-error: true
+        shell: bash  # with pipefail, so findings show as a warning instead of being hidden by tee
+        run: pip-audit --progress-spinner off -f markdown | tee -a "$GITHUB_STEP_SUMMARY"
+
+  search-quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      - name: Install dependencies
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -r requirements.txt
+
+      - name: Cache the embedding and reranker models
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.cache/huggingface
+          key: hf-models-${{ hashFiles('rag/settings.py') }}
+
+      # Free retrieval benchmarks on the synthetic corpus, with the app's default
+      # search (hybrid + reranking). Each threshold allows one question to slip,
+      # since Linux and Windows can rank near-ties differently; two or more fail.
+      - name: Retrieval benchmark (45 questions, Recall@5 at least 0.95; today 0.978)
+        run: python -m evaluation.evaluation_runner --corpus 4 --mode hybrid --rerank --questions retrieval --min-recall 0.95 --name ci_retrieval
+
+      - name: Answer-benchmark questions, retrieval only (15, Recall@5 at least 0.93; today 1.0)
+        run: python -m evaluation.evaluation_runner --corpus 4 --mode hybrid --rerank --questions answer --min-recall 0.93 --name ci_answer_retrieval

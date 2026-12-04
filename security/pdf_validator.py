@@ -28,7 +28,7 @@ WHAT THIS DOES NOT DO:
 
 import re
 import secrets
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import fitz  # PyMuPDF
 
@@ -107,7 +107,9 @@ def safe_display_name(original_name: str) -> str:
     Strips any directory part and anything unusual, so a crafted filename cannot
     smuggle path separators or control characters into the UI.
     """
-    base = Path(str(original_name)).name
+    # Windows path rules on every OS: they split on both "/" and "\", so a
+    # name like "..\..\.env" loses its folders on a Linux server too.
+    base = PureWindowsPath(str(original_name)).name
     cleaned = re.sub(r"[^A-Za-z0-9._ -]", "_", base).strip(". ")
     cleaned = cleaned[:120]
     return cleaned or "document.pdf"

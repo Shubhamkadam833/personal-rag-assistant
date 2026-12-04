@@ -51,6 +51,7 @@ data/
 ## Running tests
 
 ```powershell
+.venv\Scripts\pip install -r requirements-dev.txt   # pytest, bandit, pip-audit
 .venv\Scripts\python -m pytest -q
 ```
 
@@ -68,6 +69,18 @@ Answer benchmark (20 hand-checked questions; **calls the Claude API, about $0.30
 ```powershell
 .venv\Scripts\python -m evaluation.answer_eval --name my_run
 .venv\Scripts\python -m evaluation.answer_eval --name quick --ids F01 M01   # a few questions, a few cents
+```
+
+### Automatic checks (GitHub Actions)
+
+Every pull request to `main` runs `.github/workflows/ci.yml` on a fresh Linux machine. No API key is used and no Claude calls are made:
+- **Tests:** the full pytest suite, offline.
+- **Code security scan:** bandit; fails on any Medium or High finding.
+- **Dependency vulnerability scan:** pip-audit; report only for now, shown in the run summary.
+- **Search quality gate:** the free retrieval benchmarks with the app's default search. Fails if Recall@5 drops below 0.95 (45 retrieval questions) or 0.93 (the 15 answer-benchmark questions). Run the same check locally:
+
+```powershell
+.venv\Scripts\python -m evaluation.evaluation_runner --corpus 4 --mode hybrid --rerank --questions answer --min-recall 0.93
 ```
 
 Architecture overview: `docs/architecture.md`.
