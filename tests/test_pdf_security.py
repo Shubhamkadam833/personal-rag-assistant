@@ -122,6 +122,16 @@ def test_display_name_strips_path_separators(hostile):
     assert ".." not in cleaned
 
 
+@pytest.mark.parametrize("name, shown", [
+    (r"..\..\.env", "env"),
+    (r"C:\Users\x\report.pdf", "report.pdf"),
+    ("../../../etc/passwd", "passwd"),
+])
+def test_display_name_is_the_same_on_every_os(name, shown):
+    # Both separators count on Windows and Linux alike (CI runs on Linux).
+    assert safe_display_name(name) == shown
+
+
 def test_display_name_never_empty():
     assert safe_display_name("...") == "document.pdf"
     assert safe_display_name("") == "document.pdf"
