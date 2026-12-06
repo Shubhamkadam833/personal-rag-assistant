@@ -351,3 +351,10 @@ def test_unexpected_failure_is_reported_safely(finance_index, monkeypatch):
     result = run_agent("Revenue?", {NW}, client=FakeClaude(reply(SEARCH)))
     assert result["status"] == "error" and result["answer"] == agent.UNEXPECTED
     assert "Users" not in json.dumps(result)
+
+
+def test_one_citation_after_two_sentences_backs_both(finance_index):
+    # The pattern the first real run produced: a correct answer citing once, at the end.
+    result = _answer(finance_index, lambda p: "Northwind Robotics' total revenue in fiscal year 2024 was USD 412.6 "
+                                              f"million. That compares with USD 368.1 million in FY2023 [{p[NW_IS]}].")
+    assert result["status"] == "verified"

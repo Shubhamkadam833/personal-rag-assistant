@@ -207,10 +207,43 @@ CONFLICT_DOCUMENTS: dict[str, list[str]] = {
 }
 
 
+# Version 5 adds companies for the financial agent's scenarios
+# (evaluation/agent_eval.py): fiscal years that end in different months, and
+# one company reporting in euros and billions. The retrieval and answer
+# benchmarks, and the CI gates, stay on version 4.
+AGENT_DOCUMENTS: dict[str, list[str]] = {
+    "harbor_peak_software_2024.pdf": _report("Harbor Peak Software", [
+        "Harbor Peak Software Annual Report - Fiscal Year 2024\n\n"
+        "Company overview. Harbor Peak Software sells accounting software to small "
+        "businesses. Its fiscal year 2024 ended June 30, 2024.",
+        "Income Statement Summary (USD millions)\n"
+        "Total revenue: FY2024 640.0 | FY2023 560.0\n"
+        "Net income: FY2024 96.0 | FY2023 78.4",
+    ]),
+    "silverline_retail_2024.pdf": _report("Silverline Retail", [
+        "Silverline Retail Annual Report - Fiscal Year 2024\n\n"
+        "Company overview. Silverline Retail operates 310 home goods stores. Its "
+        "fiscal year 2024 ended September 30, 2024.",
+        "Income Statement Summary (USD millions)\n"
+        "Total revenue: FY2024 1,150.0 | FY2023 1,050.0\n"
+        "Net income: FY2024 57.5 | FY2023 63.0",
+    ]),
+    "alpenrose_foods_2024.pdf": _report("Alpenrose Foods", [
+        "Alpenrose Foods Annual Report - Fiscal Year 2024\n\n"
+        "Company overview. Alpenrose Foods makes dairy products in Austria and "
+        "Germany. Its fiscal year 2024 ended December 31, 2024. Figures are reported in euros.",
+        "Income Statement Summary (EUR billions)\n"
+        "Total revenue: FY2024 2.1 | FY2023 1.9\n"
+        "Net income: FY2024 0.18 | FY2023 0.15",
+    ]),
+}
+
+
 def documents(version: int) -> dict[str, list[str]]:
-    """The documents in a corpus version: v3 = v1/v2 documents + traps; v4 = v3 + conflicts."""
+    """The documents in a corpus version: v3 = v1/v2 documents + traps; v4 = v3 + conflicts; v5 = v4 + agent companies."""
     docs = {**DOCUMENTS, **TRAP_DOCUMENTS} if version >= 3 else dict(DOCUMENTS)
-    return {**docs, **CONFLICT_DOCUMENTS} if version >= 4 else docs
+    docs = {**docs, **CONFLICT_DOCUMENTS} if version >= 4 else docs
+    return {**docs, **AGENT_DOCUMENTS} if version >= 5 else docs
 
 
 def _html(text: str) -> str:
@@ -241,6 +274,7 @@ def build_corpus(out_dir: Path, version: int = 2) -> list[Path]:
     so heading-aware chunking can be measured.
     Version 3 is version 2 plus the trap documents (same layout).
     Version 4 is version 3 plus the conflicting documents.
+    Version 5 is version 4 plus the agent scenario companies.
     """
     out_dir.mkdir(parents=True, exist_ok=True)
     paths = []

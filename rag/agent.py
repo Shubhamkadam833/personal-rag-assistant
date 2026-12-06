@@ -84,7 +84,7 @@ def _system_prompt(max_tool_calls: int, max_cycles: int) -> str:
 How to work:
 1. Find figures with search_documents. For one company's growth use calculate_growth. To compare companies use prepare_comparison, which calculates each company's growth itself. Use only the tools the question needs.
 2. Never calculate or estimate a number yourself. Report calculated values exactly as a tool returned them, and say they were calculated.
-3. After every figure taken from a document, cite its passage label in square brackets, like [C3]. Cite only labels that search_documents returned.
+3. After every figure taken from a document, cite its passage label in square brackets in the same sentence, like [C3]. Cite only labels that search_documents returned.
 4. If a figure isn't in the documents, say so plainly. Never guess or fill it in.
 5. Pass on every warning the tools return, such as different fiscal-year ends, currencies, units or missing figures.
 6. Higher growth is not proof of better overall performance. Don't claim it is.
@@ -281,28 +281,32 @@ def _final_answer(run: AgentRun, content: list, stop_reason: str | None) -> dict
 def check_answer(text: str, run: AgentRun) -> dict:
     """
     Every [Cn] must be a passage this question's searches returned, and every
-    figure must appear in the sentence's cited passages, in a tool result, or
-    in the question. Returns {status, problems, cited}.
+    figure must appear in a passage the answer cites, in a tool result, or in
+    the question. Returns {status, problems, cited}.
+
+    A figure counts as backed by a passage cited anywhere in the answer, not
+    only in its own sentence: Claude often cites once after two sentences about
+    the same table. Same rule as the chat's answer check (rag/citation_check.py).
     """
-    from_tools = _tool_numbers(run) | numbers(run.question)
-    problems, cited = [], []
+    sentences = [s for s in _SENTENCE_END.split(text) if s.strip()]
+    labels = [[label for group in _CITE.findall(s) for label in re.findall(r"C\d+", group)] for s in sentences]
+    cited = list(dict.fromkeys(label for row in labels for label in row if label in run.ctx.passages))
+    backed = _tool_numbers(run) | numbers(run.question)
+    backed = backed.union(*(numbers(run.ctx.passages[label]["text"]) for label in cited))
+    problems = []
     figures_seen = figures_backed = 0
-    for sentence in filter(str.strip, _SENTENCE_END.split(text)):
-        labels = [label for group in _CITE.findall(sentence) for label in re.findall(r"C\d+", group)]
-        valid = [label for label in labels if label in run.ctx.passages]
-        cited += [label for label in valid if label not in cited]
+    for sentence, sentence_labels in zip(sentences, labels):
         figures = numbers(_CITE.sub(" ", sentence))
-        backed = from_tools.union(*(numbers(run.ctx.passages[label]["text"]) for label in valid))
         missing = figures - backed
         figures_seen += len(figures)
         figures_backed += len(figures) - len(missing)
-        invalid = [label for label in labels if label not in run.ctx.passages]
+        invalid = [label for label in sentence_labels if label not in run.ctx.passages]
         if invalid:
             problems.append({"text": redact_if_unsafe(sentence.strip()),
                              "reason": f"cites {', '.join(invalid)}, which no search returned"})
         if missing:
             problems.append({"text": redact_if_unsafe(sentence.strip()),
-                             "reason": "has figures not found in its cited passages or the tool results: "
+                             "reason": "has figures not found in the passages this answer cites or the tool results: "
                                        + ", ".join(f"{x:g}" for x in sorted(missing))})
     if figures_seen and not figures_backed:
         status = "unverified"

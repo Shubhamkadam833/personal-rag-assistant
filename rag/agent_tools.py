@@ -99,7 +99,10 @@ class CompanyFigures(_Args):
     company: str = Field(min_length=1, max_length=80)
     current: Figure | None = Field(None, description="Omit if the documents don't contain it. Never estimate.")
     previous: Figure | None = Field(None, description="Omit if the documents don't contain it. Never estimate.")
-    fiscal_year_end: FiscalYearEnd | None = Field(None, description="Only if a passage states it.")
+    fiscal_year_end: FiscalYearEnd | None = Field(
+        None, description=("Fill this in whenever a search result states the month the fiscal year ends; the "
+                           "tool needs it to warn when companies' years cover different months. Omit it only "
+                           "if no search result states it."))
 
 
 class ComparisonArgs(_Args):
