@@ -61,10 +61,12 @@ def retrieve_with_info(
     mode: str | None = None,
     rerank: bool | None = None,
     candidates: int | None = None,
+    doc_ids: set[str] | None = None,
 ) -> tuple[list[dict], dict]:
     """
     Given a question, return the top_k most relevant document chunks, and
-    info about how they were found.
+    info about how they were found. `doc_ids` limits the search to those
+    documents; it can only narrow the privacy filter, never widen it.
 
     Each chunk has: text, doc_id, doc_name, page, pages, section, chunk_id,
     privacy, original_rank, final_rank, the score of the method that found
@@ -89,6 +91,8 @@ def retrieve_with_info(
     # Only registered Public and Personal documents may be ranked at all.
     privacy = {doc_id: rec["privacy"] for doc_id, rec in document_registry.list_all().items()}
     allowed_ids = {doc_id for doc_id, level in privacy.items() if level in ("public", "personal")}
+    if doc_ids is not None:
+        allowed_ids &= set(doc_ids)
     if not allowed_ids:
         return [], info
 

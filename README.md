@@ -40,6 +40,7 @@ rag/
   query_rewriter.py          Condenses follow-up questions before retrieval
   answer_generator.py       Sends excerpts to Claude with citations on; builds the shown answer and sources
   citation_check.py          Re-checks excerpts before sending; checks every citation and figure after
+  agent_tools.py             The financial agent's three tools: search, growth calculator, comparison
 security/
   pdf_validator.py          Upload validation: size, pages, signature, encryption
 tests/                     pytest suite covering the above

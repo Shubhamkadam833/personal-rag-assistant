@@ -67,3 +67,14 @@ def test_personal_chunks_come_back_tagged_for_the_approval_prompt():
 def test_nothing_allowed_returns_nothing():
     _add("secret", "restricted", NEAR)
     assert retriever.retrieve("anything", top_k=5) == []
+
+
+def test_doc_ids_narrow_the_search_but_never_widen_it():
+    _add("secret", "restricted", NEAR)
+    _add("open", "public", FAR)
+    _add("other", "public", FAR)
+    found = lambda ids: [c["doc_id"] for c in retriever.retrieve_with_info("anything", top_k=5, doc_ids=ids)[0]]
+    assert found({"open"}) == ["open"]
+    assert found({"open", "secret"}) == ["open"]
+    assert found({"secret"}) == []
+    assert found(set()) == []
