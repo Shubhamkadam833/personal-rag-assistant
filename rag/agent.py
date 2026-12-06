@@ -60,6 +60,7 @@ UNVERIFIED = ("I couldn't verify an answer to this in your documents: none of th
               "draft answer could be matched to a searched passage or a calculation.")
 NO_DOCUMENTS = ("None of the selected documents can be sent to Claude. Restricted documents never can, "
                 "and Personal ones need your approval first.")
+UNEXPECTED = "The agent hit an unexpected problem and stopped. Details were written to the terminal log."
 STOP_REASONS = {
     "tool_limit": "it reached the limit of {max_tool_calls} tool calls",
     "cycle_limit": "it reached the limit of {max_cycles} rounds with Claude",
@@ -106,6 +107,11 @@ class AgentRun:
     input_tokens: int = 0
     output_tokens: int = 0
     started: float = field(default_factory=lambda: _now())
+    on_progress: object = None   # called with short status lines: tool names only, never document text
+
+    def say(self, message: str) -> None:
+        if self.on_progress:
+            self.on_progress(message)
 
     @property
     def tokens(self) -> int:
@@ -120,22 +126,23 @@ class AgentRun:
 
 def run_agent(question: str, doc_ids, personal_approved: bool = False, client=None, *,
               max_tool_calls: int | None = None, max_cycles: int | None = None,
-              timeout_s: float | None = None, token_budget: int | None = None) -> dict:
+              timeout_s: float | None = None, token_budget: int | None = None, on_progress=None) -> dict:
     """
     Answer one financial question from the selected documents.
 
     `personal_approved` means the user approved sending this question's
     Personal documents to Claude; without it they are left out. Limits default
-    to rag/settings.py. Returns {answer, status, stop_reason, sources,
-    comparison, calculations, check, steps, errors, usage}; status is verified,
-    partial, unverified, no_figures, stopped or error.
+    to rag/settings.py. `on_progress`, if given, receives short status lines.
+    Returns {answer, status, stop_reason, sources, comparison, calculations,
+    check, steps, errors, usage}; status is verified, partial, unverified,
+    no_figures, stopped or error.
     """
     run = AgentRun(question, {
         "max_tool_calls": max_tool_calls or settings.AGENT_MAX_TOOL_CALLS,
         "max_cycles": max_cycles or settings.AGENT_MAX_CYCLES,
         "timeout_s": timeout_s or settings.AGENT_TIMEOUT_S,
         "token_budget": token_budget or settings.AGENT_TOKEN_BUDGET,
-    })
+    }, on_progress=on_progress)
     if client is None:
         api_key = os.getenv("ANTHROPIC_API_KEY", "").strip()
         if not api_key:
@@ -149,14 +156,24 @@ def run_agent(question: str, doc_ids, personal_approved: bool = False, client=No
         return _finish(run, _stop_text(run, "authorization"), "stopped", "authorization")
     if not run.ctx.documents:
         return _finish(run, NO_DOCUMENTS, "stopped", "authorization")
+    try:
+        return _rounds(run, client)
+    except Exception:
+        # A bug or a failing search model must not crash the page or show a traceback.
+        logger.exception("Agent run failed")
+        return _finish(run, UNEXPECTED, "error", "unexpected")
 
+
+def _rounds(run: AgentRun, client) -> dict:
+    """The rounds with Claude, until an answer or a limit."""
     system = _system_prompt(run.limits["max_tool_calls"], run.limits["max_cycles"])
-    messages = [{"role": "user", "content": _opening(question, run.ctx)}]
+    messages = [{"role": "user", "content": _opening(run.question, run.ctx)}]
     for round_no in range(1, run.limits["max_cycles"] + 1):
         reason = _why_stop(run)
         if reason:
             return _stopped(run, reason)
         final = round_no == run.limits["max_cycles"] or run.tool_calls_left() <= 0
+        run.say(f"Round {round_no}: asking Claude" + (" for the final answer" if final else ""))
         try:
             response = client.messages.create(
                 model=MODEL,
@@ -229,6 +246,7 @@ def _run_call(run: AgentRun, block, round_no: int) -> dict:
         outcome = {"ok": False, "error": "time limit reached; answer with what you have"}
         run.errors.append("A tool call was refused: the time limit was reached.")
     else:
+        run.say(f"Running {name}" if isinstance(name, str) and name in TOOLS else "Refusing an unknown tool")
         outcome = run_tool(name, arguments, run.ctx)
         run.steps.append({
             "round": round_no,

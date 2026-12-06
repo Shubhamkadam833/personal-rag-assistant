@@ -5,13 +5,10 @@ A scripted reply can be a function of the request, so it can use the passage
 labels the real tools just handed out, the way Claude would. The tools, search
 and privacy checks are the real ones, over the finance_index fixture.
 """
-import copy
-import itertools
 import json
 import logging
 import sys
 from pathlib import Path
-from types import SimpleNamespace
 
 import anthropic
 import httpx
@@ -22,92 +19,21 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from rag import agent, agent_tools, document_registry, vector_store
 from rag.agent import run_agent
+from tests.fake_claude import (SEARCH_BOTH, FakeClaude, answer_reply, compare_reply, fig, labels, reply,
+                               text, tool, tool_results)
 from tests.finance_docs import ALL_IDS, CB_IS, NW_IS, add_document, doc_id
 
 REQUEST = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
 NW, CB = doc_id("northwind_robotics_2024.pdf"), doc_id("cobalt_harbor_2024.pdf")
-_ids = itertools.count(1)
-
-
-class FakeClaude:
-    """Stands in for anthropic.Anthropic: replays scripted replies and records every request."""
-
-    def __init__(self, *replies):
-        self.replies = list(replies)
-        self.requests = []
-        self.messages = self
-
-    def create(self, **request):
-        self.requests.append(copy.deepcopy(request))
-        reply = self.replies.pop(0)
-        if isinstance(reply, Exception):
-            raise reply
-        return reply(request) if callable(reply) else reply
-
-    def sent(self) -> str:
-        """Everything sent to Claude, as one string."""
-        return json.dumps(self.requests, default=str)
-
-
-def reply(*blocks, stop=None, tokens=(1000, 200)):
-    stop = stop or ("tool_use" if any(b["type"] == "tool_use" for b in blocks) else "end_turn")
-    return SimpleNamespace(content=list(blocks), stop_reason=stop,
-                           usage=SimpleNamespace(input_tokens=tokens[0], output_tokens=tokens[1]))
-
-
-def tool(name, **arguments):
-    return {"type": "tool_use", "id": f"toolu_{next(_ids)}", "name": name, "input": arguments}
-
-
-def text(t):
-    return {"type": "text", "text": t}
-
-
-def labels(request) -> dict[str, str]:
-    """Passage text -> label, from the search results already in the request."""
-    found = {}
-    for message in request["messages"]:
-        for block in message["content"] if isinstance(message["content"], list) else []:
-            if block.get("type") == "tool_result" and not block["is_error"]:
-                for r in json.loads(block["content"]).get("results", []):
-                    found[r["text"]] = r["passage"]
-    return found
-
-
-def tool_results(request) -> list[dict]:
-    return [b for m in request["messages"] if isinstance(m["content"], list)
-            for b in m["content"] if b.get("type") == "tool_result"]
-
-
-def fig(value, period, passage, unit="millions", currency="USD"):
-    return {"value": value, "unit": unit, "currency": currency, "period": period, "passage": passage}
 
 
 SEARCH = tool("search_documents", query="total revenue", max_results=8)
 
 
-def compare_reply(request):
-    p = labels(request)
-    return reply(tool("prepare_comparison", metric="Total revenue", companies=[
-        {"company": "Northwind Robotics", "current": fig(412.6, "FY2024", p[NW_IS]), "previous": fig(368.1, "FY2023", p[NW_IS])},
-        {"company": "Cobalt Harbor Logistics", "current": fig(856.3, "FY2024", p[CB_IS]), "previous": fig(790.4, "FY2023", p[CB_IS])},
-    ]))
-
-
-def answer_reply(request):
-    p = labels(request)
-    return reply(text(f"Northwind Robotics' total revenue rose from 368.1 to 412.6 USD million [{p[NW_IS]}], "
-                      f"a calculated growth of 12.09%. Cobalt Harbor Logistics' rose from 790.4 to 856.3 "
-                      f"[{p[CB_IS]}], a calculated growth of 8.34%. Higher growth alone doesn't show better "
-                      "overall performance."))
-
-
 # ── 11. A valid multi-step sequence, and only the tools a question needs ────
 
 def test_comparison_runs_search_compare_answer(finance_index):
-    claude = FakeClaude(reply(tool("search_documents", query="Northwind Robotics total revenue"),
-                              tool("search_documents", query="Cobalt Harbor Logistics total revenue")),
-                        compare_reply, answer_reply)
+    claude = FakeClaude(reply(*SEARCH_BOTH), compare_reply, answer_reply)
     result = run_agent("Compare Northwind and Cobalt revenue growth, FY2023 to FY2024.", {NW, CB}, client=claude)
 
     assert result["status"] == "verified", result["check"]
@@ -383,9 +309,7 @@ def test_answer_without_figures(finance_index):
 
 def test_logs_and_summary_hold_no_document_text_or_prompt(finance_index, caplog):
     caplog.set_level(logging.INFO, logger="rag.agent")
-    claude = FakeClaude(reply(tool("search_documents", query="Northwind Robotics total revenue"),
-                              tool("search_documents", query="Cobalt Harbor Logistics total revenue")),
-                        compare_reply, answer_reply)
+    claude = FakeClaude(reply(*SEARCH_BOTH), compare_reply, answer_reply)
     result = run_agent("Compare revenue growth.", {NW, CB}, client=claude)
     assert "Agent round 1" in caplog.text
     for secret in ("Income Statement Summary", "412.6", "Total revenue: FY2024"):
@@ -410,3 +334,20 @@ def test_personal_passage_without_approval_is_never_sent(finance_index):
     assert agent._why_stop(run) is None
     run.ctx.label(approved.passages[found["passage"]])
     assert agent._why_stop(run) == "authorization"
+
+
+def test_progress_messages_name_tools_only(finance_index):
+    said = []
+    claude = FakeClaude(reply(*SEARCH_BOTH), compare_reply, answer_reply)
+    run_agent("Compare revenue growth.", {NW, CB}, client=claude, on_progress=said.append)
+    assert said == ["Round 1: asking Claude", "Running search_documents", "Running search_documents",
+                    "Round 2: asking Claude", "Running prepare_comparison", "Round 3: asking Claude for the final answer"]
+
+
+def test_unexpected_failure_is_reported_safely(finance_index, monkeypatch):
+    def broken(*a, **k):
+        raise RuntimeError(r"C:\Users\someone\model.bin is corrupt")
+    monkeypatch.setattr(agent_tools, "retrieve_with_info", broken)
+    result = run_agent("Revenue?", {NW}, client=FakeClaude(reply(SEARCH)))
+    assert result["status"] == "error" and result["answer"] == agent.UNEXPECTED
+    assert "Users" not in json.dumps(result)

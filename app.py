@@ -33,6 +33,7 @@ from rag.embeddings import embed_texts
 from rag import vector_store
 from rag import document_registry
 from rag.retriever import retrieve_with_info
+from rag.agent import run_agent
 from rag.answer_generator import MAX_HISTORY_TURNS, generate_answer
 from rag.citation_check import REASONS, problems
 from security.pdf_validator import (
@@ -397,6 +398,163 @@ def _show_answer(result: dict, used_privacy: list[str], evidence: dict | None = 
         # gated the same way as the documents it came from.
         "used_privacy": used_privacy,
     })
+
+
+# ── Mode ─────────────────────────────────────────────────────────────────────
+MODES = {"chat": "💬 Normal RAG Chat", "agent": "📊 Financial AI Agent"}
+mode = st.radio("Mode", list(MODES), format_func=MODES.get, horizontal=True, key="mode",
+                label_visibility="collapsed")
+
+
+# ── Financial AI Agent (rag/agent.py) ────────────────────────────────────────
+# A separate conversation: agent answers never become normal-chat history, and
+# each agent question is sent on its own, without earlier turns.
+
+def _amount(fig: dict | None) -> str:
+    if not fig:
+        return "missing"
+    currency = f" {fig['currency']}" if fig.get("currency") else ""
+    return f"{fig['value']} {fig['unit']}{currency} ({fig['period']}) [{fig['passage']}]"
+
+
+def _growth_cell(row: dict) -> str:
+    calc = row["calculated"]
+    if not calc:
+        return "missing " + " and ".join(row.get("missing", []))
+    if calc["growth_percent"] is None:
+        return "undefined"
+    return f"{calc['growth_percent']}% ({calc['direction']})"
+
+
+def _agent_summary(result: dict) -> str:
+    u = result["usage"]
+    return f"{u['tool_calls']} tool call(s), {u['rounds']} round(s), {u['seconds']} s"
+
+
+def _render_agent_result(result: dict) -> None:
+    """Answer, answer check, figures table, warnings, sources and tool activity of one agent run."""
+    show = {"error": st.error, "stopped": st.warning}.get(result["status"], st.markdown)
+    show(render_answer(result["answer"]))
+    if result["status"] == "verified":
+        st.caption("✅ Answer check: every figure matches a searched passage or a Python calculation.")
+    elif result["status"] == "partial":
+        lines = ["⚠️ **Answer check:** some statements couldn't be confirmed from your documents:"]
+        lines += [f"- “{p['text']}” — {p['reason']}" for p in result["check"]["problems"]]
+        st.warning(render_answer("\n".join(lines)))
+
+    rows = result["calculations"]
+    if rows:
+        st.markdown("**Figures** — values as reported in the documents; change and growth calculated by Python")
+        st.dataframe([{
+            "Company": r.get("company") or "",
+            "Metric": r["metric"],
+            "Previous": _amount(r["reported"].get("previous")),
+            "Current": _amount(r["reported"].get("current")),
+            "Change": f"{r['calculated']['change']} {r['calculated']['change_unit']}" if r["calculated"] else "",
+            "Growth": _growth_cell(r),
+        } for r in rows], hide_index=True, use_container_width=True)
+    comparison = result["comparison"]
+    if comparison and comparison["higher_growth"]:
+        st.markdown(render_answer(f"**Higher growth in {comparison['metric']}:** {comparison['higher_growth']}"))
+    warnings = (comparison["warnings"] if comparison else []) + [w for r in rows for w in r.get("warnings", [])]
+    if warnings:
+        st.warning(render_answer("**Check before relying on this:**\n" + "\n".join(f"- {w}" for w in warnings)))
+    if comparison:
+        st.caption(comparison["scope_note"])
+
+    if result["sources"]:
+        with st.expander("📌 Sources"):
+            for s in result["sources"]:
+                st.markdown(render_answer(f"**[{s['label']}] {s['doc_name']}** — {_pages(s['pages'])}"))
+                st.markdown(render_answer("> " + s["text"].replace("\n", "\n> ")))
+    with st.expander(f"🛠 Tool activity — {_agent_summary(result)}"):
+        for s in result["steps"]:
+            mark = "✅" if s["ok"] else "❌"
+            st.markdown(render_answer(f"{mark} Round {s['round']} · **{s['tool']}** · {s['ms']:.0f} ms"))
+            st.code(s["input"], language="json")
+            if s["error"]:
+                st.caption(render_answer(f"Refused: {s['error']}"))
+        for error in result["errors"]:
+            st.caption(render_answer(error))
+        u = result["usage"]
+        st.caption(render_answer(f"{u['input_tokens']:,} input + {u['output_tokens']:,} output tokens · "
+                                 f"about ${u['cost_usd']:.3f}"))
+
+
+def _ask_agent(question: str, doc_ids: list[str], approved: bool) -> None:
+    with st.chat_message("assistant"):
+        with st.status("The agent is working…", expanded=True) as status:
+            result = run_agent(question, set(doc_ids), personal_approved=approved, on_progress=status.write)
+            status.update(label=f"Agent finished: {_agent_summary(result)}", expanded=False,
+                          state="error" if result["status"] == "error" else "complete")
+        _render_agent_result(result)
+    st.session_state.agent_messages.append({"role": "assistant", "result": result})
+
+
+if mode == "agent":
+    st.session_state.setdefault("agent_messages", [])
+    st.session_state.setdefault("pending_agent", None)
+    registry = document_registry.list_all()
+    usable = {d: r for d, r in registry.items() if r["privacy"] in ("public", "personal")}
+    st.caption("Ask a financial question. Claude chooses from three tools: document search, a growth "
+               "calculator and a comparison. Python runs them and checks every figure. Each question "
+               "is sent on its own, without earlier turns.")
+    # Personal documents are opt-in: selecting one means an approval prompt per question.
+    st.session_state.setdefault("agent_docs", [d for d, r in usable.items() if r["privacy"] == "public"])
+    st.session_state.agent_docs = [d for d in st.session_state.agent_docs if d in usable]
+    selected = st.multiselect(
+        "Documents the agent may use", list(usable), key="agent_docs",
+        format_func=lambda d: f"{PRIVACY_ICON[usable[d]['privacy']]} {usable[d]['display_name']}")
+    if len(registry) > len(usable):
+        st.caption(f"⛔ {len(registry) - len(usable)} Restricted document(s) are never sent to Claude, "
+                   "so they aren't listed.")
+    if not usable:
+        st.info("Upload a Public or Personal PDF to use the agent.")
+
+    for msg in st.session_state.agent_messages:
+        with st.chat_message(msg["role"]):
+            if "result" in msg:
+                st.caption(f"Agent finished: {_agent_summary(msg['result'])}")
+                _render_agent_result(msg["result"])
+            else:
+                st.markdown(render_answer(msg["content"]))
+
+    pending = st.session_state.pending_agent
+    if pending is not None:
+        personal = sorted(usable[d]["display_name"] for d in pending["doc_ids"]
+                          if d in usable and usable[d]["privacy"] == "personal")
+        st.warning(f"This question would send passages from **Personal** document(s) ({', '.join(personal)}) "
+                   f"to the Claude API, over up to {settings.AGENT_MAX_CYCLES} rounds. Proceed?")
+        col1, col2 = st.columns(2)
+        if col1.button("✅ Send to Claude", key="approve_agent"):
+            st.session_state.pending_agent = None
+            _ask_agent(pending["question"], pending["doc_ids"], approved=True)
+            st.rerun()
+        elif col2.button("❌ Don't send", key="cancel_agent"):
+            st.session_state.pending_agent = None
+            st.session_state.agent_messages.append({"role": "assistant", "content": (
+                "Okay — nothing was sent to Claude. Unselect the Personal documents to ask without them.")})
+            st.rerun()
+    elif question := st.chat_input("Ask a financial question, e.g. compare two companies' revenue growth",
+                                   key="agent_input", disabled=not usable):
+        if not selected:
+            st.warning("Select at least one document for the agent to use.")
+        else:
+            st.session_state.agent_messages.append({"role": "user", "content": question})
+            with st.chat_message("user"):
+                st.markdown(render_answer(question))
+            if any(usable[d]["privacy"] == "personal" for d in selected):
+                # Nothing is sent until the user approves, on the next run, above.
+                st.session_state.pending_agent = {"question": question, "doc_ids": list(selected)}
+                st.rerun()
+            else:
+                _ask_agent(question, selected, approved=False)
+
+    if st.session_state.agent_messages and st.button("🗑 Clear agent chat", key="clear_agent_chat"):
+        st.session_state.agent_messages = []
+        st.session_state.pending_agent = None
+        st.rerun()
+    st.stop()
 
 
 # Display chat history
