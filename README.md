@@ -12,6 +12,18 @@ A local RAG (retrieval-augmented generation) app: upload PDFs, ask questions in 
 6. **Check** — every sentence of the answer comes back with the exact passage it relied on. The app checks in code that each quote really comes from an excerpt it sent, and that every figure in a sentence appears in its quote. Answers show `[1]`-style markers, a one-line **answer check**, and the quoted passages under **Sources**. If nothing in the answer can be backed by a quote, a "couldn't verify" message is shown instead (`rag/citation_check.py`, `docs/phase5_grounded_answers_report.md`).
 7. **Follow-ups** — a question like "what about the prior year?" is first rewritten into a standalone question (via Claude Haiku) before retrieval, since the original wording shares no words with the document. Once the conversation includes an answer from a Personal document, rewriting is skipped, so no Claude call happens before you approve.
 
+### Agent Mode (financial analysis)
+
+Switch the toggle at the top of the page to **📊 Financial AI Agent** for questions that need several steps, such as "Compare Northwind and Cobalt revenue growth from FY2023 to FY2024":
+
+- Claude chooses among three local Python tools: `search_documents`, `calculate_growth` and `prepare_comparison` (`rag/agent_tools.py`). Python does all the arithmetic and checks that every figure appears in a passage it retrieved.
+- Each question is capped at **8 tool calls, 3 requests to Claude, 120 seconds and 80,000 tokens** (`rag/settings.py`). Document permissions are re-checked before every request.
+- Only Public and Personal documents can be picked. Personal documents need approval for each question. Restricted documents are never offered.
+- The answer comes with a figures table, warnings (different fiscal-year ends, currencies, units, missing figures), sources, and a **Tool activity** panel showing each call, the tokens and the cost.
+- Agent Mode keeps its own conversation. The normal chat is unchanged.
+
+Cost: about $0.02 for a single figure and $0.04–0.06 for a comparison. Design and end-to-end results: `docs/financial_agent_report.md`.
+
 ## Setup
 
 ```powershell
@@ -40,6 +52,8 @@ rag/
   query_rewriter.py          Condenses follow-up questions before retrieval
   answer_generator.py       Sends excerpts to Claude with citations on; builds the shown answer and sources
   citation_check.py          Re-checks excerpts before sending; checks every citation and figure after
+  agent_tools.py             The financial agent's three tools: search, growth calculator, comparison
+  agent.py                   The agent loop: Claude picks tools, Python runs them, within fixed limits
 security/
   pdf_validator.py          Upload validation: size, pages, signature, encryption
 tests/                     pytest suite covering the above
@@ -71,6 +85,13 @@ Answer benchmark (20 hand-checked questions; **calls the Claude API, about $0.30
 .venv\Scripts\python -m evaluation.answer_eval --name quick --ids F01 M01   # a few questions, a few cents
 ```
 
+Agent scenarios (seven multi-step questions run through the real agent; **calls the Claude API, about $0.27 per run**, stops before `--max-cost`, default $2):
+
+```powershell
+.venv\Scripts\python -m evaluation.agent_eval --name my_run
+.venv\Scripts\python -m evaluation.agent_eval --name quick --ids A1 A7
+```
+
 ### Automatic checks (GitHub Actions)
 
 Every pull request to `main` runs `.github/workflows/ci.yml` on a fresh Linux machine. No API key is used and no Claude calls are made:
@@ -87,7 +108,7 @@ Architecture overview: `docs/architecture.md`.
 
 ## Notes
 
-- Document data (`data/`) and secrets (`.env`) never leave your machine except for the question + retrieved excerpts sent to the Claude API per query.
+- Document data (`data/`) and secrets (`.env`) never leave your machine except for the question + retrieved excerpts sent to the Claude API per query. In Agent Mode that also includes the tool results, which hold the same excerpts and the calculated figures.
 - **Search settings** (sidebar): search method, reranking on/off, how many candidates to rerank and how many excerpts to send to Claude. They apply to the next question, with no re-index. Each answer has an optional **Evidence details** panel showing the method, how ranks moved, and timings.
 - The reranker model (`cross-encoder/ms-marco-MiniLM-L6-v2`, Apache-2.0, ~90 MB) downloads once on first use, pinned to one version. After that it runs offline. Reranking adds about 1 second per question; benchmark in `docs/phase4_reranking_report.md`.
 - The index records which model and chunk settings built it (`data/chroma_db/manifest.json`). After a settings change, or the first time you run this version, the app shows **Re-index documents**: one click rebuilds the index from the PDFs already stored, without re-uploading or deleting anything. Benchmark behind the default settings: `docs/phase2_chunking_report.md`.

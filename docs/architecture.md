@@ -57,6 +57,31 @@ answer with [n] markers + answer check + sources with quotes
      + optional Evidence details (method, rank changes, timings)
 ```
 
+## Agent Mode question (rag/agent.py)
+
+```
+question + documents picked for it (Public, or Personal after approval)
+   │
+   ▼
+┌─ round (at most 3) ──────────────────────────────────────────────┐
+│ check: time left, token budget, every document still allowed ... fail closed: stop, send nothing
+│    ▼                                                              │
+│ Claude replies with tool calls, or the answer .......... Claude Sonnet 5.5
+│    ▼                                                              │
+│ Python runs each tool call (at most 8 per question) .... agent_tools.py
+│    search_documents    the normal search, limited to the picked documents
+│    calculate_growth    exact decimal arithmetic, evidence checked
+│    prepare_comparison  growth per company, plus fiscal-year, currency and unit warnings
+│    ▼                                                              │
+│ results go back as labelled passages (C1, C2…), not real IDs     │
+└──────────────────────────────────────────────────────────────────┘
+   │ last round: tools switched off, so Claude must answer
+   ▼
+answer check: every [Cn] was retrieved, every figure is in a cited passage or a tool result
+   ▼
+answer + figures table + warnings + sources + tool activity (calls, tokens, cost)
+```
+
 ## Where the settings live
 
 `rag/settings.py` holds them all.
@@ -73,6 +98,8 @@ answer with [n] markers + answer check + sources with quotes
 - candidate count
 - excerpt count
 
+**Agent Mode limits, per question:** `AGENT_MAX_TOOL_CALLS` (8), `AGENT_MAX_CYCLES` (3 requests to Claude), `AGENT_TIMEOUT_S` (120), `AGENT_TOKEN_BUDGET` (80,000 input + output tokens).
+
 ## Why each piece exists
 
 | Piece | Plain English | Measured in |
@@ -82,3 +109,5 @@ answer with [n] markers + answer check + sources with quotes
 | Reranking | A slower, closer read of the top 20 that puts the right year and company first | `docs/phase4_reranking_report.md` |
 | Privacy filter before ranking | Restricted text can never be ranked, reranked, shown or sent | `tests/test_retriever_privacy.py`, `tests/test_reranker.py` |
 | Citation checks | Every source shown is a real passage we sent, and figures must match their quote | `docs/phase5_grounded_answers_report.md`, `tests/test_citations.py` |
+| Agent tools in Python | Claude picks the steps; Python does the arithmetic and checks every figure against a retrieved passage | `docs/financial_agent_report.md`, `tests/test_agent_tools.py` |
+| Agent limits and re-checks | Capped calls, rounds, time and tokens; permissions re-checked before every request to Claude | `tests/test_agent.py` |
