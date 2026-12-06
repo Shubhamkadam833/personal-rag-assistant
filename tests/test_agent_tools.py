@@ -1,58 +1,21 @@
 """
 The financial agent's three tools, with no Claude involved.
 
-Search tests use a temp index of small synthetic reports. Fixed vectors stand
-in for the embedding model and reranking is off, so nothing downloads.
+Search tests use the finance_index fixture (conftest.py): a temp index of
+small synthetic reports, with no model download.
 Calculation and comparison tests hand the tools passages directly, as if
 search had just returned them.
 """
-import hashlib
 import sys
 from pathlib import Path
 
-import numpy as np
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from rag import agent_tools, document_registry, retriever, settings, vector_store
+from rag import agent_tools, document_registry, vector_store
 from rag.agent_tools import TOOL_DEFINITIONS, TOOLS, ToolContext, new_context, run_tool
-
-NW_FY = "Northwind Robotics Annual Report - Fiscal Year 2024. The fiscal year ended June 30, 2024."
-NW_IS = ("Income Statement Summary (USD millions)\nTotal revenue: FY2024 412.6 | FY2023 368.1\n"
-         "Net income: FY2024 44.3 | FY2023 33.0")
-CB_FY = "Cobalt Harbor Logistics Annual Report - Fiscal Year 2024. The fiscal year ended December 31, 2024."
-CB_IS = "Income Statement Summary (USD millions)\nTotal revenue: FY2024 856.3 | FY2023 790.4"
-
-DOCS = {
-    "northwind_robotics_2024.pdf": ("public", [NW_FY, NW_IS]),
-    "cobalt_harbor_2024.pdf": ("public", [CB_FY, CB_IS]),
-    "household_budget.pdf": ("personal", ["Household budget. Savings: FY2024 12.0 | FY2023 10.0"]),
-    "board_forecast.pdf": ("restricted", ["Board forecast. Total revenue: FY2025 999.9"]),
-}
-
-
-def doc_id(name: str) -> str:
-    return hashlib.sha256(name.encode()).hexdigest()
-
-
-ALL_IDS = {doc_id(name) for name in DOCS}
-
-
-@pytest.fixture
-def index(tmp_path, monkeypatch):
-    monkeypatch.setattr(vector_store, "STORE_DIR", tmp_path)
-    monkeypatch.setattr(vector_store, "EMBEDDINGS_FILE", tmp_path / "embeddings.npy")
-    monkeypatch.setattr(vector_store, "METADATA_FILE", tmp_path / "metadata.json")
-    monkeypatch.setattr(document_registry, "STORE_DIR", tmp_path)
-    monkeypatch.setattr(document_registry, "REGISTRY_FILE", tmp_path / "documents.json")
-    monkeypatch.setattr(retriever, "embed_query", lambda q: np.ones(384).tolist())
-    monkeypatch.setattr(settings, "RERANK_ENABLED", False)
-    for name, (privacy, pages) in DOCS.items():
-        chunks = [{"doc_name": name, "page": i + 1, "text": t, "doc_id": doc_id(name)} for i, t in enumerate(pages)]
-        vector_store.add_chunks(chunks, [np.ones(384, dtype=np.float32).tolist()] * len(chunks))
-        document_registry.add(doc_id(name), name, privacy, name)
-    return tmp_path
+from tests.finance_docs import ALL_IDS, CB_FY, CB_IS, NW_FY, NW_IS, doc_id
 
 
 def label_of(ctx: ToolContext, name: str) -> str:
@@ -83,7 +46,7 @@ def growth(ctx: ToolContext, current: dict, previous: dict, metric: str = "Total
 
 # ── 1-2. Search: one document, several documents ────────────────────────────
 
-def test_search_one_document(index):
+def test_search_one_document(finance_index):
     ctx = new_context(ALL_IDS)
     nw = label_of(ctx, "northwind_robotics_2024.pdf")
     results = search(ctx, "total revenue", document_ids=[nw])["results"]
@@ -93,13 +56,13 @@ def test_search_one_document(index):
     assert all(set(r) == {"passage", "document_id", "filename", "pages", "text"} for r in results)
 
 
-def test_search_several_documents(index):
+def test_search_several_documents(finance_index):
     ctx = new_context(ALL_IDS)
     results = search(ctx, "Total revenue FY2024", max_results=8)["results"]
     assert {r["filename"] for r in results} >= {"northwind_robotics_2024.pdf", "cobalt_harbor_2024.pdf"}
 
 
-def test_search_keeps_full_source_metadata(index):
+def test_search_keeps_full_source_metadata(finance_index):
     ctx = new_context(ALL_IDS)
     first = search(ctx, "total revenue")["results"][0]
     chunk = ctx.passages[first["passage"]]
@@ -107,19 +70,19 @@ def test_search_keeps_full_source_metadata(index):
     assert len(chunk["chunk_id"]) == 64 and chunk["page"] == first["pages"][0] and chunk["privacy"] == "public"
 
 
-def test_passage_keeps_its_label_when_found_again(index):
+def test_passage_keeps_its_label_when_found_again(finance_index):
     ctx = new_context(ALL_IDS)
     a = {r["text"]: r["passage"] for r in search(ctx, "total revenue")["results"]}
     b = {r["text"]: r["passage"] for r in search(ctx, "income statement summary")["results"]}
     assert all(a[text] == label for text, label in b.items() if text in a)
 
 
-def test_unknown_document_id_is_refused(index):
+def test_unknown_document_id_is_refused(finance_index):
     out = run_tool("search_documents", {"query": "total revenue", "document_ids": ["D9"]}, new_context(ALL_IDS))
     assert not out["ok"] and "unknown document ID D9" in out["error"]
 
 
-def test_identical_search_runs_once(index, monkeypatch):
+def test_identical_search_runs_once(finance_index, monkeypatch):
     calls = []
     real = agent_tools.retrieve_with_info
     monkeypatch.setattr(agent_tools, "retrieve_with_info", lambda *a, **k: calls.append(1) or real(*a, **k))
@@ -129,7 +92,7 @@ def test_identical_search_runs_once(index, monkeypatch):
     assert len(calls) == 1 and again["repeated_search"] and again["results"] == first["results"]
 
 
-def test_search_that_finds_nothing_says_so(index, monkeypatch):
+def test_search_that_finds_nothing_says_so(finance_index, monkeypatch):
     monkeypatch.setattr(agent_tools, "retrieve_with_info", lambda *a, **k: ([], {}))
     result = search(new_context(ALL_IDS), "dividend per share")
     assert result["results"] == [] and "No matching passages" in result["note"]
@@ -137,21 +100,21 @@ def test_search_that_finds_nothing_says_so(index, monkeypatch):
 
 # ── 17-18. Privacy: Restricted never, Personal only with approval ───────────
 
-def test_restricted_document_is_never_in_scope(index):
+def test_restricted_document_is_never_in_scope(finance_index):
     ctx = new_context(ALL_IDS, personal_approved=True)
     assert doc_id("board_forecast.pdf") not in ctx.documents.values()
     texts = [r["text"] for r in search(ctx, "Total revenue FY2025 forecast", max_results=8)["results"]]
     assert texts and not any("999.9" in t for t in texts)
 
 
-def test_personal_document_needs_approval(index):
+def test_personal_document_needs_approval(finance_index):
     assert doc_id("household_budget.pdf") not in new_context(ALL_IDS).documents.values()
     ctx = new_context(ALL_IDS, personal_approved=True)
     hb = label_of(ctx, "household_budget.pdf")
     assert "Savings" in search(ctx, "savings", document_ids=[hb])["results"][0]["text"]
 
 
-def test_document_made_restricted_during_a_request_is_not_searched(index):
+def test_document_made_restricted_during_a_request_is_not_searched(finance_index):
     ctx = new_context(ALL_IDS)
     nw = label_of(ctx, "northwind_robotics_2024.pdf")
     document_registry.add(doc_id("northwind_robotics_2024.pdf"), "northwind_robotics_2024.pdf", "restricted", "x")
@@ -162,7 +125,7 @@ def test_document_made_restricted_during_a_request_is_not_searched(index):
     assert nw in rest["note"]
 
 
-def test_unreadable_registry_fails_closed(index):
+def test_unreadable_registry_fails_closed(finance_index):
     ctx = new_context(ALL_IDS)
     document_registry.REGISTRY_FILE.write_text("{not json", encoding="utf-8")
     with pytest.raises(vector_store.IndexDamagedError):
@@ -171,13 +134,13 @@ def test_unreadable_registry_fails_closed(index):
     assert not out["ok"] and out["error"] == "the document index can't be used right now"
 
 
-def test_tools_never_change_stored_files(index):
-    before = {p.name: p.read_bytes() for p in index.iterdir()}
+def test_tools_never_change_stored_files(finance_index):
+    before = {p.name: p.read_bytes() for p in finance_index.iterdir()}
     ctx = new_context(ALL_IDS)
     labels = {r["text"]: r["passage"] for r in search(ctx, "total revenue", max_results=8)["results"]}
     nw = labels[NW_IS]
     assert growth(ctx, fig(412.6, "FY2024", nw), fig(368.1, "FY2023", nw))["ok"]
-    assert {p.name: p.read_bytes() for p in index.iterdir()} == before
+    assert {p.name: p.read_bytes() for p in finance_index.iterdir()} == before
 
 
 # ── 3-5. Growth: correct, declines, zero previous value ─────────────────────
@@ -446,7 +409,7 @@ def test_comparison_needs_at_least_two_companies():
     assert not out["ok"] and "companies" in out["error"]
 
 
-def test_search_then_compare(index):
+def test_search_then_compare(finance_index):
     # The tools chained the way the agent will use them: search, then compare with the labels search gave.
     ctx = new_context(ALL_IDS)
     labels = {r["text"]: r["passage"] for r in search(ctx, "Total revenue fiscal year ended", max_results=8)["results"]}

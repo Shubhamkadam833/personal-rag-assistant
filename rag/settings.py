@@ -40,3 +40,10 @@ RERANK_CANDIDATES = 20   # how many search results the reranker re-reads
 FINAL_K = 5              # how many chunks go to Claude
 RERANK_MAX_LENGTH = 512  # tokens per question+chunk pair; longer text is cut
 RERANK_TIMEOUT_S = 5.0   # slower than this -> use the search order instead
+
+# Financial agent (rag/agent.py). The tool-call and round limits come from the
+# agent BRD; the time limit and token budget are per question.
+AGENT_MAX_TOOL_CALLS = 8
+AGENT_MAX_CYCLES = 3          # requests to Claude per question
+AGENT_TIMEOUT_S = 120.0
+AGENT_TOKEN_BUDGET = 80_000   # input + output tokens, all rounds together

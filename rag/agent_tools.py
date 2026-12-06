@@ -115,6 +115,7 @@ class ToolContext:
     """What the tools may use while answering one question. Never saved."""
     documents: dict[str, str]          # "D1" -> doc_id, authorized when the request started
     personal_approved: bool = False
+    names: dict[str, str] = field(default_factory=dict)      # "D1" -> file name shown to Claude
     passages: dict[str, dict] = field(default_factory=dict)  # "C1" -> chunk, as search returned it
     _labels: dict[str, str] = field(default_factory=dict)    # chunk_id -> "C1"
     _searches: dict[tuple, dict] = field(default_factory=dict)
@@ -150,7 +151,8 @@ def new_context(doc_ids, personal_approved: bool = False) -> ToolContext:
     registry = document_registry.list_all()
     allowed = authorized(doc_ids, personal_approved, registry)
     ordered = sorted(allowed, key=lambda d: (registry[d]["display_name"].lower(), d))
-    return ToolContext({f"D{i}": d for i, d in enumerate(ordered, start=1)}, personal_approved)
+    labels = {f"D{i}": d for i, d in enumerate(ordered, start=1)}
+    return ToolContext(labels, personal_approved, {label: registry[d]["display_name"] for label, d in labels.items()})
 
 
 # ── Tools ───────────────────────────────────────────────────────────────────

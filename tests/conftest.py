@@ -32,3 +32,24 @@ def index_doc(tmp_path, monkeypatch):
         return [{**vector_store.result_fields(m), "privacy": privacy} for m in metadata if m["doc_id"] == doc_id]
 
     return add
+
+
+@pytest.fixture
+def finance_index(tmp_path, monkeypatch):
+    """
+    A temp index holding the reports in tests/finance_docs.py. Fixed vectors
+    stand in for the embedding model and reranking is off, so nothing downloads.
+    """
+    from rag import retriever, settings
+    from tests import finance_docs
+
+    monkeypatch.setattr(vector_store, "STORE_DIR", tmp_path)
+    monkeypatch.setattr(vector_store, "EMBEDDINGS_FILE", tmp_path / "embeddings.npy")
+    monkeypatch.setattr(vector_store, "METADATA_FILE", tmp_path / "metadata.json")
+    monkeypatch.setattr(document_registry, "STORE_DIR", tmp_path)
+    monkeypatch.setattr(document_registry, "REGISTRY_FILE", tmp_path / "documents.json")
+    monkeypatch.setattr(retriever, "embed_query", lambda q: np.ones(384).tolist())
+    monkeypatch.setattr(settings, "RERANK_ENABLED", False)
+    for name, (privacy, pages) in finance_docs.DOCS.items():
+        finance_docs.add_document(name, privacy, pages)
+    return tmp_path
