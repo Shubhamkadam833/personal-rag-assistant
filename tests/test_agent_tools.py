@@ -138,8 +138,13 @@ def test_tools_never_change_stored_files(finance_index):
     before = {p.name: p.read_bytes() for p in finance_index.iterdir()}
     ctx = new_context(ALL_IDS)
     labels = {r["text"]: r["passage"] for r in search(ctx, "total revenue", max_results=8)["results"]}
-    nw = labels[NW_IS]
+    nw, cb = labels[NW_IS], labels[CB_IS]
     assert growth(ctx, fig(412.6, "FY2024", nw), fig(368.1, "FY2023", nw))["ok"]
+    companies = [
+        {"company": "Northwind Robotics", "current": fig(412.6, "FY2024", nw), "previous": fig(368.1, "FY2023", nw)},
+        {"company": "Cobalt Harbor Logistics", "current": fig(856.3, "FY2024", cb), "previous": fig(790.4, "FY2023", cb)},
+    ]
+    assert run_tool("prepare_comparison", {"metric": "Total revenue", "companies": companies}, ctx)["ok"]
     assert {p.name: p.read_bytes() for p in finance_index.iterdir()} == before
 
 
