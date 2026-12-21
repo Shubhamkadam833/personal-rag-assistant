@@ -1,0 +1,79 @@
+{
+  "run_at": "2026-12-21T20:20:16+00:00",
+  "git_commit": "aa1a4bd",
+  "corpus_version": 4,
+  "search": {
+    "mode": "hybrid",
+    "rerank": true,
+    "candidates": 20,
+    "final_k": 5
+  },
+  "passes": {
+    "cache_off_first": {
+      "mean_ms": 1127.4,
+      "p50_ms": 1127.6,
+      "p95_ms": 1211.4,
+      "recall_at_5": 0.9778,
+      "cache_hits": 0,
+      "questions": 45
+    },
+    "cache_off_repeat": {
+      "mean_ms": 1212.2,
+      "p50_ms": 1218.8,
+      "p95_ms": 1450.8,
+      "recall_at_5": 0.9778,
+      "cache_hits": 0,
+      "questions": 45
+    },
+    "cache_on_first": {
+      "mean_ms": 1111.7,
+      "p50_ms": 1122.5,
+      "p95_ms": 1259.3,
+      "recall_at_5": 0.9778,
+      "cache_hits": 1,
+      "questions": 45
+    },
+    "cache_on_repeat": {
+      "mean_ms": 0.8,
+      "p50_ms": 0.8,
+      "p95_ms": 1.0,
+      "recall_at_5": 0.9778,
+      "cache_hits": 45,
+      "questions": 45
+    }
+  },
+  "repeat_speedup": {
+    "mean": 0.9993,
+    "p95": 0.9993
+  },
+  "cached_results_identical_to_uncached": true,
+  "embedding_only": {
+    "first_mean_ms": 15.71,
+    "repeat_mean_ms": 0.29
+  },
+  "cache_stats": {
+    "question embeddings": {
+      "name": "question embeddings",
+      "entries": 44,
+      "max_entries": 512,
+      "ttl_s": 3600,
+      "hits": 0,
+      "misses": 45,
+      "hit_rate": 0.0,
+      "evictions": 0,
+      "approx_bytes": 564229
+    },
+    "search results (Public only)": {
+      "name": "search results (Public only)",
+      "entries": 44,
+      "max_entries": 128,
+      "ttl_s": 600,
+      "hits": 46,
+      "misses": 45,
+      "hit_rate": 0.505,
+      "evictions": 0,
+      "approx_bytes": 414103
+    }
+  },
+  "claude_calls": 0
+}

@@ -10,6 +10,7 @@ RUN WITH:
 """
 
 import hashlib
+import time
 import logging
 import streamlit as st
 from pathlib import Path
@@ -32,7 +33,8 @@ from rag.text_chunker import chunk_document
 from rag.embeddings import embed_texts
 from rag import vector_store
 from rag import document_registry
-from rag.retriever import retrieve_with_info
+from rag.embeddings import query_cache as embedding_cache
+from rag.retriever import results_cache, retrieve_with_info
 from rag.agent import run_agent
 from rag.answer_generator import MAX_HISTORY_TURNS, generate_answer
 from rag.citation_check import REASONS, problems
@@ -83,6 +85,27 @@ def _rebuild_index() -> int:
     cleared = vector_store.clear_all()
     document_registry.clear_all()
     return cleared
+
+
+def _show_diagnostics() -> None:
+    """Developer panel: cache counts and last timings. Never question text, excerpts or keys."""
+    if not st.session_state.get("diagnostics"):
+        diagnostics_box.empty()
+        return
+    with diagnostics_box.container():
+        rows = []
+        for c in (embedding_cache, results_cache):
+            s = c.stats()
+            rows.append({"Cache": s["name"], "Hits": s["hits"], "Misses": s["misses"],
+                         "Hit rate": "–" if s["hit_rate"] is None else f"{s['hit_rate']:.0%}",
+                         "Entries": f"{s['entries']}/{s['max_entries']}",
+                         "Memory": f"{s['approx_bytes'] / 1024:.0f} KB", "Expires after": f"{s['ttl_s'] / 60:.0f} min"})
+        st.dataframe(rows, hide_index=True)
+        if last := st.session_state.get("last_timings"):
+            search = "" if last["search_ms"] is None else f"search {last['search_ms']:.0f} ms ({last['cache']}), "
+            st.caption(f"Last question: {search}total {last['total_s']:.1f} s.")
+        st.caption("These caches skip local work only (embedding, search, reranking), so they save time, not "
+                   "Claude API calls or cost. Searches that include a Personal document are never cached.")
 
 
 # ── Sidebar: Upload + Document Management ───────────────────────────────────
@@ -304,6 +327,11 @@ with st.sidebar:
         st.slider("Excerpts sent to Claude", 1, 10, settings.FINAL_K, key="final_k",
                   help="More excerpts = more context for Claude, and a slightly higher API cost per question.")
 
+    st.toggle("🧪 Developer diagnostics", value=False, key="diagnostics",
+              help="Cache hits and timings. Counts only: no questions or document text.")
+    diagnostics_box = st.empty()
+    _show_diagnostics()
+
     st.divider()
     st.caption(f"Total chunks stored: {vector_store.total_chunks()}")
 
@@ -489,6 +517,8 @@ def _ask_agent(question: str, doc_ids: list[str], approved: bool) -> None:
                           state="error" if result["status"] == "error" else "complete")
         _render_agent_result(result)
     st.session_state.agent_messages.append({"role": "assistant", "result": result})
+    st.session_state.last_timings = {"search_ms": None, "cache": None, "total_s": result["usage"]["seconds"]}
+    _show_diagnostics()
 
 
 if mode == "agent":
@@ -615,6 +645,7 @@ elif question := st.chat_input("Ask a question about your documents…"):
         with st.chat_message("user"):
             st.markdown(render_answer(question))
 
+        started = time.perf_counter()
         with st.spinner("Searching documents…"):
             rerank = st.session_state.get("rerank", settings.RERANK_ENABLED)
             chunks, info = retrieve_with_info(
@@ -645,6 +676,9 @@ elif question := st.chat_input("Ask a question about your documents…"):
             with st.spinner("Generating answer…"):
                 result = generate_answer(question, chunks, history=history)
             _show_answer(result, privacy_levels_of(chunks), evidence)
+            st.session_state.last_timings = {"search_ms": info["retrieval_ms"] + info["rerank_ms"],
+                                             "cache": info["cache"], "total_s": time.perf_counter() - started}
+            _show_diagnostics()
 
 # Clear chat button
 if st.session_state.messages:
