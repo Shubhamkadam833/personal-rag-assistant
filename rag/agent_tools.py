@@ -31,13 +31,14 @@ proof.
 import re
 import time
 from dataclasses import dataclass, field
-from decimal import ROUND_HALF_UP, Decimal, localcontext
+from decimal import Decimal
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError
 
 from rag import document_registry, vector_store
 from rag.citation_check import numbers
+from rag.growth import growth_between
 from rag.retriever import normalize_fiscal_years, retrieve_with_info
 
 SCALES = {"ones": Decimal(1), "thousands": Decimal(10) ** 3,
@@ -267,21 +268,9 @@ def _growth(metric: str, company: str | None, current: Figure, previous: Figure,
     if current.unit != previous.unit:
         warnings.append(f"units differ ({current.unit} vs {previous.unit}); both were converted to the same scale first")
 
-    cur, prev = current.value * SCALES[current.unit], previous.value * SCALES[previous.unit]
-    with localcontext() as dec:
-        dec.prec = 50  # the default 28 digits can't hold the largest allowed ratio to 2 decimals
-        change = (cur - prev) / SCALES[current.unit]
-        growth = (cur - prev) / prev * 100 if prev > 0 else None
-        growth = growth.quantize(Decimal("0.01"), ROUND_HALF_UP) if growth is not None else None
-
-    calculated = {"change": f"{change.normalize():f}", "change_unit": current.unit,
-                  "growth_percent": f"{growth:f}" if growth is not None else None}
-    if prev == 0:
-        calculated.update(direction="undefined", note="The previous value is zero, so a percentage change is undefined.")
-    elif prev < 0:
-        calculated.update(direction="undefined", note="The previous value is negative, so a percentage change isn't meaningful.")
-    else:
-        calculated["direction"] = "growth" if change > 0 else "decline" if change < 0 else "no change"
+    # Both in the current figure's unit, the unit the change is reported in.
+    previous_value = previous.value * SCALES[previous.unit] / SCALES[current.unit]
+    calculated = {**growth_between(current.value, previous_value), "change_unit": current.unit}
     return {"metric": metric, "company": company,
             "reported": {"current": _reported(current), "previous": _reported(previous)},
             "calculated": calculated, "evidence": evidence, "warnings": warnings}

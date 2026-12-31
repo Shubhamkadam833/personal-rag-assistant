@@ -24,6 +24,10 @@ Switch the toggle at the top of the page to **📊 Financial AI Agent** for ques
 
 Cost: about $0.02 for a single figure and $0.04–0.06 for a comparison. Design and end-to-end results: `docs/financial_agent_report.md`.
 
+### Growth calculator for other AI apps (MCP server)
+
+`mcp_server/financial_calculator.py` offers the growth calculator to MCP apps such as Claude Code. It is a local program with one tool, `calculate_growth`: no documents, no `.env`, no network port. Unlike Agent Mode, it can't check that a figure comes from a document. Setup, terms and limits: `docs/mcp_server.md`.
+
 ## Setup
 
 ```powershell
@@ -53,8 +57,11 @@ rag/
   answer_generator.py       Sends excerpts to Claude with citations on; builds the shown answer and sources
   citation_check.py          Re-checks excerpts before sending; checks every citation and figure after
   agent_tools.py             The financial agent's three tools: search, growth calculator, comparison
+  growth.py                  The growth arithmetic, shared by the agent and the MCP server
   agent.py                   The agent loop: Claude picks tools, Python runs them, within fixed limits
   cache.py                   Small in-memory caches (size limit, expiry) for repeated questions
+mcp_server/
+  financial_calculator.py   Local MCP server with one tool, calculate_growth
 security/
   pdf_validator.py          Upload validation: size, pages, signature, encryption
 tests/                     pytest suite covering the above
@@ -66,7 +73,7 @@ data/
 ## Running tests
 
 ```powershell
-.venv\Scripts\pip install -r requirements-dev.txt   # pytest, bandit, pip-audit
+.venv\Scripts\pip install -r requirements-dev.txt   # pytest, bandit, pip-audit, MCP SDK
 .venv\Scripts\python -m pytest -q
 ```
 
