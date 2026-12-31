@@ -120,3 +120,36 @@ def test_no_documents_selected(claude):
     at.multiselect(key="agent_docs").set_value([]).run()
     at.chat_input(key="agent_input").set_value("Revenue?").run()  # the warning shows on the submitting run
     assert "Select at least one document" in texts(at.warning) and claude.requests == []
+
+
+def test_diagnostics_are_off_by_default(claude):
+    at = AppTest.from_file(APP, default_timeout=120)
+    at.run()
+    assert at.toggle(key="diagnostics").value is False
+    assert not any("Hit rate" in str(d.value.columns.tolist()) for d in at.dataframe)
+
+
+def test_diagnostics_show_counts_and_timings_not_questions(claude):
+    claude.replies = [reply({"type": "text", "text": "No figures needed."})]
+    at = agent_app()
+    at.toggle(key="diagnostics").set_value(True).run()
+    ask(at, "Secret plan for Northwind revenue")
+    tables = [d.value for d in at.dataframe if "Hit rate" in d.value.columns]
+    assert tables and set(tables[0]["Cache"]) == {"question embeddings", "search results (Public only)"}
+    assert "Last question: total" in texts(at.caption)
+    assert not any("Secret plan" in str(t.to_dict()) for t in tables)
+
+
+def test_normal_chat_repeat_shows_a_search_cache_hit(claude, monkeypatch):
+    from rag import document_registry, retriever, vector_store
+    monkeypatch.setattr(retriever, "condense_question", lambda q, history: q)  # no follow-up rewrite call
+    vector_store.remove_document(BUDGET)   # chat searches every Public and Personal document;
+    document_registry.remove(BUDGET)       # with no Personal one left, its searches can be cached
+    claude.replies = [reply({"type": "text", "text": "Revenue was 412.6."})] * 2
+    at = AppTest.from_file(APP, default_timeout=120)
+    at.run()
+    at.toggle(key="diagnostics").set_value(True).run()
+    at.chat_input[0].set_value("Northwind total revenue").run()
+    assert "(miss)" in texts(at.caption)
+    at.chat_input[0].set_value("Northwind total revenue").run()
+    assert "(hit)" in texts(at.caption) and len(claude.requests) == 2  # one answer each: the cache never saves a Claude call

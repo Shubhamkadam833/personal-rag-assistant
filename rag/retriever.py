@@ -34,12 +34,19 @@ PRIVACY ENFORCEMENT (not just requested in the system prompt — enforced here):
   pure search function.
 """
 
+import logging
 import re
 import time
 
 from rag import bm25, document_registry, reranker, settings, vector_store
+from rag.cache import TTLCache
 from rag.embeddings import embed_query
 from rag.query_rewriter import condense_question
+
+log = logging.getLogger(__name__)
+
+# Public-only search results; see _cache_key for what makes two searches "the same".
+results_cache = TTLCache("search results (Public only)", settings.RETRIEVAL_CACHE_MAX, settings.RETRIEVAL_CACHE_TTL_S)
 
 
 def retrieve(
@@ -86,7 +93,7 @@ def retrieve_with_info(
     rerank = settings.RERANK_ENABLED if rerank is None else rerank
     candidates = settings.RERANK_CANDIDATES if candidates is None else candidates
     info = {"mode": mode, "reranked": False, "rerank_fallback": None, "candidates": 0,
-            "retrieval_ms": 0.0, "rerank_ms": 0.0}
+            "retrieval_ms": 0.0, "rerank_ms": 0.0, "cache": "off"}
 
     # Only registered Public and Personal documents may be ranked at all.
     privacy = {doc_id: rec["privacy"] for doc_id, rec in document_registry.list_all().items()}
@@ -97,6 +104,17 @@ def retrieve_with_info(
         return [], info
 
     search_question = normalize_fiscal_years(condense_question(question, history))
+    # Looked up only after the privacy filter above, so a hit can't widen access.
+    cacheable = settings.CACHE_ENABLED and all(privacy[d] == "public" for d in allowed_ids)
+    key = _cache_key(search_question, top_k, mode, rerank, candidates, allowed_ids, privacy) if cacheable else None
+    if key is not None:
+        start = time.perf_counter()
+        hit = _cache_get(key)
+        if hit is not None:
+            results, cached_info = hit
+            return results, {**cached_info, "cache": "hit", "rerank_ms": 0.0,
+                             "retrieval_ms": round((time.perf_counter() - start) * 1000, 1)}
+        info["cache"] = "miss"
     start = time.perf_counter()
     results = search(search_question, max(top_k, candidates) if rerank else top_k, mode, allowed_ids)
     info.update(candidates=len(results), retrieval_ms=round((time.perf_counter() - start) * 1000, 1))
@@ -110,7 +128,47 @@ def retrieve_with_info(
 
     for chunk in results:
         chunk["privacy"] = privacy[chunk["doc_id"]]
+    # A reranker fallback is a degraded result: don't keep serving it for 10 minutes.
+    if key is not None and not info["rerank_fallback"]:
+        _cache_put(key, (results, info))
     return results, info
+
+
+def _cache_key(question, top_k, mode, rerank, candidates, allowed_ids, privacy) -> tuple:
+    """
+    Everything that can change a search's results. The index-file and registry
+    stamps change on every upload, delete, reclassification and re-index, so
+    older entries simply stop matching. The privacy map is included too, so a
+    reclassification invalidates entries even if a file stamp were reused.
+    """
+    return (question, top_k, mode, rerank, candidates if rerank else None,
+            frozenset(allowed_ids), tuple(sorted(privacy.items())),
+            vector_store._stamp(), _registry_stamp(),
+            settings.EMBEDDING_MODEL, settings.RRF_K, settings.HYBRID_DEPTH,
+            settings.RERANK_MODEL, settings.RERANK_MODEL_REVISION, settings.RERANK_MAX_LENGTH)
+
+
+def _registry_stamp() -> tuple:
+    try:
+        st = document_registry.REGISTRY_FILE.stat()
+        return (str(document_registry.REGISTRY_FILE), st.st_mtime_ns, st.st_size, st.st_ino)
+    except FileNotFoundError:
+        return (str(document_registry.REGISTRY_FILE), None)
+
+
+def _cache_get(key):
+    try:
+        return results_cache.get(key)
+    except Exception:
+        log.exception("search cache lookup failed; searching normally")
+        return None
+
+
+def _cache_put(key, value) -> None:
+    try:
+        results_cache.put(key, value)
+    except Exception:
+        log.exception("search cache store failed")
 
 
 _FISCAL_YEAR = re.compile(r"\b(?:fiscal(?:\s+year)?\s+(\d{4})|FY\s?'?(\d{4}|\d{2}))\b", re.IGNORECASE)

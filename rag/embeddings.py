@@ -17,9 +17,14 @@ LOADING FROM DISK FIRST:
   We load the local copy first (no network) and only download if it's missing.
 """
 
+import logging
+
 from sentence_transformers import SentenceTransformer
 
 from rag import settings
+from rag.cache import TTLCache
+
+log = logging.getLogger(__name__)
 
 MODEL_NAME = settings.EMBEDDING_MODEL
 
@@ -55,6 +60,25 @@ def model_limits() -> tuple[int, int]:
     return model.get_sentence_embedding_dimension(), model.max_seq_length
 
 
+# Question embeddings only; document vectors live in the stored index.
+query_cache = TTLCache("question embeddings", settings.EMBEDDING_CACHE_MAX, settings.EMBEDDING_CACHE_TTL_S)
+
+
 def embed_query(query: str) -> list[float]:
-    """Convert a single query string into an embedding vector."""
-    return embed_texts([query])[0]
+    """Convert a single query string into an embedding vector, reusing a recent one for the same text and model."""
+    if not settings.CACHE_ENABLED:
+        return embed_texts([query])[0]
+    key = (settings.EMBEDDING_MODEL, query)
+    try:
+        cached = query_cache.get(key)
+    except Exception:
+        log.exception("embedding cache lookup failed; embedding normally")
+        cached = None
+    if cached is not None:
+        return cached
+    vector = embed_texts([query])[0]
+    try:
+        query_cache.put(key, vector)
+    except Exception:
+        log.exception("embedding cache store failed")
+    return vector

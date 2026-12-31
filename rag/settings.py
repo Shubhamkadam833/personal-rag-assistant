@@ -47,3 +47,12 @@ AGENT_MAX_TOOL_CALLS = 8
 AGENT_MAX_CYCLES = 3          # requests to Claude per question
 AGENT_TIMEOUT_S = 120.0
 AGENT_TOKEN_BUDGET = 80_000   # input + output tokens, all rounds together
+
+# In-memory caches (rag/cache.py). Repeated questions reuse earlier work.
+# Only searches limited to Public documents are cached; anything touching a
+# Personal document is always searched fresh. See docs/caching.md.
+CACHE_ENABLED = os.getenv("RAG_CACHE_ENABLED", "1") != "0"
+EMBEDDING_CACHE_TTL_S = 60 * 60     # question embeddings
+EMBEDDING_CACHE_MAX = 512           # about 13 KB each (measured), so up to ~6.5 MB
+RETRIEVAL_CACHE_TTL_S = 10 * 60     # Public-only search results
+RETRIEVAL_CACHE_MAX = 128           # about 9 KB each (measured), so up to ~1.2 MB

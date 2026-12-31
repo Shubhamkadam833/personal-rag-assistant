@@ -10,6 +10,15 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from rag import document_registry, vector_store
 
 
+@pytest.fixture(autouse=True)
+def empty_caches():
+    """Every test starts with empty in-memory caches, so no test sees another's results."""
+    from rag import embeddings, retriever
+    embeddings.query_cache.clear()
+    retriever.results_cache.clear()
+    yield
+
+
 @pytest.fixture
 def index_doc(tmp_path, monkeypatch):
     """

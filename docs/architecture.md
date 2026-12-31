@@ -98,6 +98,8 @@ answer + figures table + warnings + sources + tool activity (calls, tokens, cost
 - candidate count
 - excerpt count
 
+**Caching** (`docs/caching.md`): `CACHE_ENABLED`, `EMBEDDING_CACHE_TTL_S` (60 min), `EMBEDDING_CACHE_MAX`, `RETRIEVAL_CACHE_TTL_S` (10 min), `RETRIEVAL_CACHE_MAX`. Search results are cached only for Public-only searches, looked up after the privacy filter.
+
 **Agent Mode limits, per question:** `AGENT_MAX_TOOL_CALLS` (8), `AGENT_MAX_CYCLES` (3 requests to Claude), `AGENT_TIMEOUT_S` (120), `AGENT_TOKEN_BUDGET` (80,000 input + output tokens).
 
 ## Why each piece exists
@@ -110,4 +112,5 @@ answer + figures table + warnings + sources + tool activity (calls, tokens, cost
 | Privacy filter before ranking | Restricted text can never be ranked, reranked, shown or sent | `tests/test_retriever_privacy.py`, `tests/test_reranker.py` |
 | Citation checks | Every source shown is a real passage we sent, and figures must match their quote | `docs/phase5_grounded_answers_report.md`, `tests/test_citations.py` |
 | Agent tools in Python | Claude picks the steps; Python does the arithmetic and checks every figure against a retrieved passage | `docs/financial_agent_report.md`, `tests/test_agent_tools.py` |
+| Public-only search cache | A repeated question skips search and reranking; anything Personal is always searched fresh | `docs/caching.md`, `tests/test_caching.py` |
 | Agent limits and re-checks | Capped calls, rounds, time and tokens; permissions re-checked before every request to Claude | `tests/test_agent.py` |

@@ -54,6 +54,7 @@ rag/
   citation_check.py          Re-checks excerpts before sending; checks every citation and figure after
   agent_tools.py             The financial agent's three tools: search, growth calculator, comparison
   agent.py                   The agent loop: Claude picks tools, Python runs them, within fixed limits
+  cache.py                   Small in-memory caches (size limit, expiry) for repeated questions
 security/
   pdf_validator.py          Upload validation: size, pages, signature, encryption
 tests/                     pytest suite covering the above
@@ -85,6 +86,12 @@ Answer benchmark (20 hand-checked questions; **calls the Claude API, about $0.30
 .venv\Scripts\python -m evaluation.answer_eval --name quick --ids F01 M01   # a few questions, a few cents
 ```
 
+Cache benchmark (repeated vs new questions, caching on vs off; free, no API calls):
+
+```powershell
+.venv\Scripts\python -m evaluation.cache_benchmark
+```
+
 Agent scenarios (seven multi-step questions run through the real agent; **calls the Claude API, about $0.27 per run**, stops before `--max-cost`, default $2):
 
 ```powershell
@@ -110,5 +117,6 @@ Architecture overview: `docs/architecture.md`.
 
 - Document data (`data/`) and secrets (`.env`) never leave your machine except for the question + retrieved excerpts sent to the Claude API per query. In Agent Mode that also includes the tool results, which hold the same excerpts and the calculated figures.
 - **Search settings** (sidebar): search method, reranking on/off, how many candidates to rerank and how many excerpts to send to Claude. They apply to the next question, with no re-index. Each answer has an optional **Evidence details** panel showing the method, how ranks moved, and timings.
+- **Caching:** a repeated question's search is reused for 10 minutes (under 1 ms instead of about 1 s), but only when every document searched is Public. Nothing is written to disk, and any upload, delete, reclassification or re-index invalidates it. The sidebar's **Developer diagnostics** toggle shows hits and timings. Details: `docs/caching.md`.
 - The reranker model (`cross-encoder/ms-marco-MiniLM-L6-v2`, Apache-2.0, ~90 MB) downloads once on first use, pinned to one version. After that it runs offline. Reranking adds about 1 second per question; benchmark in `docs/phase4_reranking_report.md`.
 - The index records which model and chunk settings built it (`data/chroma_db/manifest.json`). After a settings change, or the first time you run this version, the app shows **Re-index documents**: one click rebuilds the index from the PDFs already stored, without re-uploading or deleting anything. Benchmark behind the default settings: `docs/phase2_chunking_report.md`.
