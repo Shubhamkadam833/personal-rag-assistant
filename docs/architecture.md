@@ -70,7 +70,7 @@ question + documents picked for it (Public, or Personal after approval)
 │    ▼                                                              │
 │ Python runs each tool call (at most 8 per question) .... agent_tools.py
 │    search_documents    the normal search, limited to the picked documents
-│    calculate_growth    exact decimal arithmetic, evidence checked
+│    calculate_growth    evidence checked, then exact decimal arithmetic (growth.py)
 │    prepare_comparison  growth per company, plus fiscal-year, currency and unit warnings
 │    ▼                                                              │
 │ results go back as labelled passages (C1, C2…), not real IDs     │

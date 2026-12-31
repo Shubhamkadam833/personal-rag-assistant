@@ -1,0 +1,2 @@
+# Only for the MCP server in mcp_server/; the app itself doesn't need it.
+mcp==2.4.1

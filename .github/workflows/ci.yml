@@ -41,7 +41,7 @@ jobs:
         run: python -m pytest -q
 
       - name: Code security scan (fails on Medium or High)
-        run: bandit -q -r rag security evaluation app.py --severity-level medium
+        run: bandit -q -r rag security evaluation mcp_server app.py --severity-level medium
 
       - name: Dependency vulnerability scan (report only)
         # Not blocking until the dependency-upgrade PR clears the known advisories.
